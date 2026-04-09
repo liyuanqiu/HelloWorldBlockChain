@@ -3,77 +3,120 @@
  *
  * This file demonstrates core blockchain concepts through a complete scenario:
  *
- *  1. Create a blockchain instance (with genesis block)
- *  2. Add transactions to the pending pool
- *  3. Miners mine blocks, bundling transactions
- *  4. Query balances
- *  5. Validate chain integrity
- *  6. Simulate a tampering attack, showing how the blockchain detects it
+ *  1. Create wallets (ECDSA key pairs)
+ *  2. Create a blockchain instance (with genesis block)
+ *  3. Mine to earn initial funds
+ *  4. Sign and submit transactions
+ *  5. Mine to bundle transactions into blocks
+ *  6. Query balances
+ *  7. Validate chain integrity
+ *  8. Display the full chain
+ *  9. Demonstrate signature rejection (forgery attempt)
+ * 10. Simulate a tampering attack
  */
 
 import { Blockchain } from "./blockchain.js";
+import { createTransaction } from "./transaction.js";
+import { Wallet } from "./wallet.js";
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// 📌 Step 1: Create the blockchain
+// 📌 Step 1: Create wallets
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-console.log("📌 Step 1: Create blockchain (difficulty=2, mining reward=100 coins)\n");
+console.log("📌 Step 1: Create wallets (ECDSA secp256k1 key pairs)\n");
+
+const aliceWallet = new Wallet();
+const bobWallet = new Wallet();
+const charlieWallet = new Wallet();
+
+console.log(`  👛 Alice:   ${aliceWallet.shortAddress}`);
+console.log(`  👛 Bob:     ${bobWallet.shortAddress}`);
+console.log(`  👛 Charlie: ${charlieWallet.shortAddress}`);
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 📌 Step 2: Create the blockchain
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+console.log("\n📌 Step 2: Create blockchain (difficulty=2, mining reward=100 coins)\n");
 const coin = new Blockchain(2, 100);
 console.log("✅ Blockchain created. Genesis block mined.\n");
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// 📌 Step 2: Create some transactions
+// 📌 Step 3: Mine to earn initial funds
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-console.log("📌 Step 2: Create transactions\n");
-
-// First, let a miner mine to get initial funds
-coin.minePendingTransactions("Alice");
-
-// Now Alice has 100 coins (mining reward) and can make transfers
-console.log("\n--- Adding new transactions ---");
-coin.addTransaction("Alice", "Bob", 30);
-coin.addTransaction("Alice", "Charlie", 20);
+console.log("📌 Step 3: Alice mines to earn initial funds");
+coin.minePendingTransactions(aliceWallet.publicKey);
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// 📌 Step 3: Miners mine blocks, bundling transactions
+// 📌 Step 4: Sign and submit transactions
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-console.log("\n📌 Step 3: Miner Bob mines and bundles pending transactions");
-coin.minePendingTransactions("Bob");
+console.log("\n📌 Step 4: Alice signs and sends transactions\n");
 
-// Add more transactions
-console.log("\n--- Adding more transactions ---");
-coin.addTransaction("Bob", "Charlie", 15);
-
-console.log("\n📌 Miner Charlie mines");
-coin.minePendingTransactions("Charlie");
+// Alice signs tx with her private key — only she can authorize spending from her address
+const tx1 = createTransaction(aliceWallet.publicKey, bobWallet.publicKey, 30, aliceWallet);
+const tx2 = createTransaction(aliceWallet.publicKey, charlieWallet.publicKey, 20, aliceWallet);
+coin.addTransaction(tx1);
+coin.addTransaction(tx2);
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// 📌 Step 4: Query balances
+// 📌 Step 5: Bob mines and bundles transactions
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-console.log("\n📌 Step 4: Query balances\n");
+console.log("\n📌 Step 5: Bob mines and bundles pending transactions");
+coin.minePendingTransactions(bobWallet.publicKey);
 
-const addresses = ["Alice", "Bob", "Charlie"] as const;
-for (const addr of addresses) {
-  console.log(`  💰 ${addr}'s balance: ${coin.getBalanceOfAddress(addr)} coins`);
+// Bob sends to Charlie
+console.log("\n--- Bob signs a transaction ---");
+const tx3 = createTransaction(bobWallet.publicKey, charlieWallet.publicKey, 15, bobWallet);
+coin.addTransaction(tx3);
+
+console.log("\n📌 Charlie mines");
+coin.minePendingTransactions(charlieWallet.publicKey);
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 📌 Step 6: Query balances
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+console.log("\n📌 Step 6: Query balances\n");
+
+const wallets = [
+  { name: "Alice", wallet: aliceWallet },
+  { name: "Bob", wallet: bobWallet },
+  { name: "Charlie", wallet: charlieWallet },
+];
+for (const { name, wallet } of wallets) {
+  console.log(`  💰 ${name}'s balance: ${coin.getBalanceOfAddress(wallet.publicKey)} coins`);
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// 📌 Step 5: Validate chain integrity
+// 📌 Step 7: Validate chain integrity
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-console.log("\n📌 Step 5: Validate blockchain integrity\n");
+console.log("\n📌 Step 7: Validate blockchain integrity\n");
 
 const isValid = coin.isChainValid();
 console.log(`  Chain valid: ${isValid ? "✅ Valid" : "❌ Invalid"}`);
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// 📌 Step 6: Display the full blockchain
+// 📌 Step 8: Display the full blockchain
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-console.log("\n📌 Step 6: Display the full blockchain");
+console.log("\n📌 Step 8: Display the full blockchain");
 coin.displayChain();
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// 📌 Step 7: Simulate a tampering attack
+// 📌 Step 9: Signature rejection demo (forgery attempt)
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-console.log("\n📌 Step 7: Simulate a tampering attack 🏴‍☠️\n");
+console.log("\n📌 Step 9: Demonstrate signature rejection 🔒\n");
+console.log("  🏴‍☠️ Attacker tries to spend Alice's coins using Bob's wallet...\n");
+
+try {
+  // Bob tries to forge a transaction FROM Alice's address — signed with Bob's key
+  const forgedTx = createTransaction(aliceWallet.publicKey, bobWallet.publicKey, 10, bobWallet);
+  coin.addTransaction(forgedTx);
+  console.log("  ⚠️ This should not happen!");
+} catch (e) {
+  console.log(`  ✅ Rejected: ${(e as Error).message}`);
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// 📌 Step 10: Simulate a tampering attack
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+console.log("\n📌 Step 10: Simulate a tampering attack 🏴‍☠️\n");
 console.log("  🏴‍☠️ Attacker attempts to modify block #1's transaction data...\n");
 
 // Tamper with block #1's transaction data (simulate an attack)
@@ -86,6 +129,7 @@ Object.assign(targetBlock, {
       toAddress: "Hacker",
       amount: 999999,
       timestamp: Date.now(),
+      signature: null,
     },
   ],
 });
@@ -96,12 +140,12 @@ console.log(
   `\n  Chain valid: ${isValidAfterTamper ? "✅ Valid" : "❌ Invalid — tampering detected!"}`,
 );
 
-console.log("\n🎓 Demo complete! This project demonstrates 2 of 4 layers from the Bitcoin whitepaper:");
+console.log("\n🎓 Demo complete! This project demonstrates 3 of 4 layers from the Bitcoin whitepaper:");
+console.log("   ✅ Digital signatures: only private key holders can authorize spending");
 console.log("   ✅ Hash chain: previousHash links blocks; tampering any data is detectable");
 console.log("   ✅ Proof of Work: makes recomputing hashes prohibitively expensive");
 console.log("");
-console.log("   The other 2 layers require a multi-node network:");
+console.log("   The remaining layer requires a multi-node network:");
 console.log("   ❌ P2P + longest chain rule: miners compete, resolve forks, reach decentralized consensus");
-console.log("   ❌ Digital signatures: prove transactions were initiated by the address owner");
 console.log("");
 console.log("   Full Bitcoin = digital signatures + hash chain + PoW + P2P network");

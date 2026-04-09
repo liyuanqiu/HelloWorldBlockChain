@@ -6,20 +6,21 @@
  * ✅ What this project can show:
  *   - Hash chain (previousHash linkage) — tamper detection
  *   - Proof of Work (PoW) — makes tampering prohibitively expensive
+ *   - Digital signatures (ECDSA/secp256k1) — transaction ownership verification
  *   - Transaction batching & balance queries — basic ledger functionality
  *
  * ❌ What this project cannot show (requires multi-node P2P network):
  *   - Decentralization — multiple nodes each maintaining their own chain
  *   - Consensus — longest chain rule, fork resolution, multi-miner competition
- *   - Digital signatures — transaction ownership verification
  *   - Double-spend protection — requires network broadcast + consensus
  *
  * 💡 Full Bitcoin = digital signatures + timestamp chain + PoW + P2P network.
- *    This project only implements the middle two layers.
+ *    This project implements the first three layers.
  */
 
 import { Block } from "./block.js";
-import { createTransaction, type Transaction } from "./transaction.js";
+import { createTransaction, getTransactionPayload, type Transaction } from "./transaction.js";
+import { Wallet } from "./wallet.js";
 
 export class Blockchain {
   readonly chain: Block[];
@@ -64,32 +65,46 @@ export class Blockchain {
   }
 
   /**
-   * 📝 Add a transaction to the pending pool.
+   * 📝 Add a signed transaction to the pending pool.
    *
-   * In a real blockchain, this would also require signature verification
-   * (sign with private key, verify with public key).
-   * This example simplifies to basic parameter validation.
+   * Validates:
+   *  1. Basic parameters (recipient, amount > 0)
+   *  2. Sender has sufficient balance
+   *  3. Transaction is signed by the sender's private key (ECDSA verification)
+   *     → This is Layer 1 of the whitepaper: only the private key holder can spend
    */
-  addTransaction(fromAddress: string | null, toAddress: string, amount: number): void {
-    if (!toAddress) {
+  addTransaction(tx: Transaction): void {
+    if (!tx.toAddress) {
       throw new Error("Transaction must include a recipient address");
     }
-    if (amount <= 0) {
+    if (tx.amount <= 0) {
       throw new Error("Transaction amount must be greater than 0");
     }
-    // Non-coinbase transactions require a balance check
-    if (fromAddress !== null) {
-      const balance = this.getBalanceOfAddress(fromAddress);
-      if (balance < amount) {
+
+    // Non-coinbase transactions require signature verification
+    if (tx.fromAddress !== null) {
+      if (!tx.signature) {
+        throw new Error("Transaction must be signed!");
+      }
+
+      const payload = getTransactionPayload(tx);
+      const isValidSig = Wallet.verify(payload, tx.signature, tx.fromAddress);
+      if (!isValidSig) {
+        throw new Error("Invalid transaction signature!");
+      }
+
+      // Balance check
+      const balance = this.getBalanceOfAddress(tx.fromAddress);
+      if (balance < tx.amount) {
         throw new Error(
-          `Insufficient balance! ${fromAddress} has ${balance}, but attempted to send ${amount}`,
+          `Insufficient balance! ${tx.fromAddress.slice(0, 8)}... has ${balance}, but attempted to send ${tx.amount}`,
         );
       }
     }
 
-    const tx = createTransaction(fromAddress, toAddress, amount);
     this.#pendingTransactions.push(tx);
-    console.log(`  📝 Tx added to pending pool: ${fromAddress ?? "coinbase"} → ${toAddress}, ${amount} coins`);
+    const from = tx.fromAddress ? `${tx.fromAddress.slice(0, 8)}...` : "coinbase";
+    console.log(`  📝 Tx added to pending pool: ${from} → ${tx.toAddress.slice(0, 8)}..., ${tx.amount} coins`);
   }
 
   /**
@@ -109,7 +124,7 @@ export class Blockchain {
    *    This project is single-node with no competition.
    */
   minePendingTransactions(minerAddress: string): Block {
-    console.log(`\n🔨 Miner [${minerAddress}] starts mining...`);
+    console.log(`\n🔨 Miner [${minerAddress.slice(0, 8)}...] starts mining...`);
 
     // Create mining reward (coinbase transaction)
     const rewardTx = createTransaction(null, minerAddress, this.miningReward);

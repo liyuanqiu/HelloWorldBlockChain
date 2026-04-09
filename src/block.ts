@@ -119,8 +119,12 @@ export class Block {
     console.log(`  📝 Tx Count:  ${this.transactions.length}`);
 
     for (const tx of this.transactions) {
-      const from = tx.fromAddress ?? "⛏️  coinbase (mining reward)";
-      console.log(`     ${from} → ${tx.toAddress}: ${tx.amount} coins`);
+      const from = tx.fromAddress
+        ? `${tx.fromAddress.slice(0, 8)}...`
+        : "⛏️  coinbase (mining reward)";
+      const to = `${tx.toAddress.slice(0, 8)}...`;
+      const sig = tx.signature ? ` 🔏 sig:${tx.signature.slice(0, 8)}...` : "";
+      console.log(`     ${from} → ${to}: ${tx.amount} coins${sig}`);
     }
 
     console.log(`${"═".repeat(60)}`);
