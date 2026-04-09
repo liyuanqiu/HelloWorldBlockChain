@@ -1,6 +1,6 @@
 # 🔗 Hello World Blockchain — Understanding Blockchain Fundamentals from Scratch
 
-> Build a mini blockchain in TypeScript by hand. This project demonstrates 2 of the 4 layers from the Bitcoin whitepaper (hash chain + PoW), and clearly marks what we have **not** implemented.
+> Build a mini blockchain in TypeScript by hand. This project demonstrates 3 of the 4 layers from the Bitcoin whitepaper (digital signatures + hash chain + PoW), and clearly marks what we have **not** implemented.
 
 ## The 4-Layer Architecture of the Bitcoin Whitepaper
 
@@ -12,15 +12,15 @@ block-beta
   L4["❌ Layer 4: P2P Network + Longest Chain Rule (whitepaper §5)<br>Each node holds its own chain; longest chain = consensus; resolves forks and double-spending"]
   L3["✅ Layer 3: Proof of Work / PoW (whitepaper §4)<br>Makes creating and tampering with records extremely costly; hashpower 'votes' for block creation"]
   L2["✅ Layer 2: Timestamp Chain / Hash Chain (whitepaper §3)<br>previousHash links records into an ordered chain; tampering one record breaks everything after it"]
-  L1["❌ Layer 1: Digital Signatures (whitepaper §2)<br>Private key signatures prove 'this transaction was initiated by me', preventing forgery"]
+  L1["✅ Layer 1: Digital Signatures (whitepaper §2)<br>Private key signatures prove 'this transaction was initiated by me', preventing forgery"]
 
   style L4 fill:#fee,stroke:#c00
   style L3 fill:#efe,stroke:#0a0
   style L2 fill:#efe,stroke:#0a0
-  style L1 fill:#fee,stroke:#c00
+  style L1 fill:#efe,stroke:#0a0
 ```
 
-**This project implements layers 2 and 3** — you can see how hashing detects tampering and how PoW makes tampering prohibitively expensive. Decentralization (layer 4) and transaction ownership verification (layer 1) require a P2P network and cryptographic signatures, which are outside this project's scope.
+**This project implements layers 1, 2, and 3** — you can see how digital signatures prevent forgery, how hashing detects tampering, and how PoW makes tampering prohibitively expensive. Decentralization (layer 4) requires a P2P network, which is outside this project's scope.
 
 Understanding this boundary is important: **don't assume you understand the full blockchain just because you've run this project.**
 
@@ -30,14 +30,15 @@ Understanding this boundary is important: **don't assume you understand the full
 
 - [Prerequisites](#prerequisites)
 - [Project Structure](#project-structure)
-- [Chapter 1: Transactions — A Record in the Ledger](#chapter-1-transactions--a-record-in-the-ledger)
-- [Chapter 2: Hashing — The Digital Fingerprint of Data](#chapter-2-hashing--the-digital-fingerprint-of-data)
-- [Chapter 3: Hash Chain — Detecting Tampering](#chapter-3-hash-chain--detecting-tampering)
-- [Chapter 4: Proof of Work — Making Tampering Extremely Costly](#chapter-4-proof-of-work--making-tampering-extremely-costly)
-- [Chapter 5: Blocks — Why Batch Transactions Together](#chapter-5-blocks--why-batch-transactions-together)
-- [Chapter 6: Full Workflow — From Transaction to On-Chain](#chapter-6-full-workflow--from-transaction-to-on-chain)
-- [Chapter 7: Running the Demo](#chapter-7-running-the-demo)
-- [Chapter 8: What This Project Does NOT Implement](#chapter-8-what-this-project-does-not-implement)
+- [Chapter 1: Wallets & Digital Signatures — Proving "I Authorized This"](#chapter-1-wallets--digital-signatures--proving-i-authorized-this)
+- [Chapter 2: Transactions — Signed Ledger Records](#chapter-2-transactions--signed-ledger-records)
+- [Chapter 3: Hashing — The Digital Fingerprint of Data](#chapter-3-hashing--the-digital-fingerprint-of-data)
+- [Chapter 4: Hash Chain — Detecting Tampering](#chapter-4-hash-chain--detecting-tampering)
+- [Chapter 5: Proof of Work — Making Tampering Extremely Costly](#chapter-5-proof-of-work--making-tampering-extremely-costly)
+- [Chapter 6: Blocks — Why Batch Transactions Together](#chapter-6-blocks--why-batch-transactions-together)
+- [Chapter 7: Full Workflow — From Transaction to On-Chain](#chapter-7-full-workflow--from-transaction-to-on-chain)
+- [Chapter 8: Running the Demo](#chapter-8-running-the-demo)
+- [Chapter 9: What This Project Does NOT Implement](#chapter-9-what-this-project-does-not-implement)
 - [Comparison: This Project vs Real Blockchain](#comparison-this-project-vs-real-blockchain)
 - [Next Steps](#next-steps)
 
@@ -59,9 +60,10 @@ You only need to know:
 ```
 blockchain/
 ├── src/
-│   ├── transaction.ts   ← Transaction data structure
+│   ├── wallet.ts        ← Wallet: ECDSA key pair generation, sign & verify
+│   ├── transaction.ts   ← Transaction data structure + signing
 │   ├── block.ts         ← Block: hash chain node + transaction batch container + PoW
-│   ├── blockchain.ts    ← Single-node blockchain: chain blocks + validate + balances
+│   ├── blockchain.ts    ← Single-node blockchain: signature verification + chain + validation
 │   └── main.ts          ← Demo entry point
 ├── package.json
 └── tsconfig.json
@@ -69,34 +71,116 @@ blockchain/
 
 ---
 
-## Chapter 1: Transactions — A Record in the Ledger
+## Chapter 1: Wallets & Digital Signatures — Proving "I Authorized This"
 
-> 📄 Source: `src/transaction.ts`
+> 📄 Source: `src/wallet.ts`
+> Corresponds to whitepaper §2: Transactions (chain of digital signatures)
 
-A blockchain is fundamentally a **ledger**. Each record in the ledger is a **transaction**.
+This is the **first layer** of Bitcoin's security. Without digital signatures, anyone could write a transaction saying "Alice sends me 100 coins" — with no way to prove Alice actually agreed.
+
+### Public Key Cryptography: A Key Pair
+
+Each user generates a key pair:
+
+```mermaid
+flowchart LR
+  KG["Key Generation<br>ECDSA secp256k1"] --> PRI["🔒 Private Key<br>Only you know this"]
+  KG --> PUB["🔓 Public Key<br>Public = your address"]
+```
+
+| Key | Who Has It | Purpose |
+|-----|-----------|---------|
+| **Private key** | Only you | Sign transactions ("I authorize this spend") |
+| **Public key** | Everyone | Verify signatures ("This was really signed by that address's owner") |
+
+### Code
 
 ```ts
-export interface Transaction {
-  readonly fromAddress: string | null;  // Sender (null = coinbase, see below)
-  readonly toAddress: string;           // Recipient
-  readonly amount: number;              // Amount
-  readonly timestamp: number;           // Timestamp
+import { generateKeyPairSync, createSign, createVerify } from "node:crypto";
+
+export class Wallet {
+  readonly publicKey: string;      // Public key hex = your "address"
+  readonly #privateKey: KeyObject; // Private key, never exposed
+
+  constructor() {
+    const { publicKey, privateKey } = generateKeyPairSync("ec", {
+      namedCurve: "secp256k1",  // The elliptic curve Bitcoin uses
+    });
+    this.#privateKey = privateKey;
+    this.publicKey = publicKey.export({ type: "spki", format: "der" }).toString("hex");
+  }
+
+  sign(data: string): string { /* Sign with private key */ }
+  static verify(data: string, signature: string, publicKeyHex: string): boolean { /* Verify with public key */ }
 }
 ```
 
-### Coinbase Transactions
+### Why secp256k1?
 
-A transaction with `fromAddress` set to `null` is called a **coinbase transaction** — this is the mining reward that miners issue to themselves.
+This is the elliptic curve chosen by Bitcoin. Its security is based on the Elliptic Curve Discrete Logarithm Problem — deriving the public key from the private key is easy, but reversing (public → private) is computationally infeasible.
 
-Key point: **There is no "system" issuing rewards.** Miners construct this transaction themselves, writing the reward to their own address. In a real network, other nodes validate whether the reward amount complies with protocol rules (e.g., currently 3.125 BTC). If a miner writes 999999 BTC, every other node on the network will reject that block.
+### Signing Workflow
 
-### Simplification Note
-
-In real Bitcoin, transactions form a **chain of digital signatures** (whitepaper §2). Each coin is a chain of signatures proving how ownership was transferred from A to B to C. Here we simplify to address strings + amounts.
+```mermaid
+flowchart LR
+  subgraph Sender
+    DATA["Transaction data"] --> SIGN["Private key signs"]
+    SIGN --> SIG["Signature (hex)"]
+  end
+  subgraph Receiver/Network
+    SIG --> VERIFY["Public key verifies"]
+    DATA2["Transaction data"] --> VERIFY
+    VERIFY --> RESULT{"✅ Valid<br>❌ Invalid"}
+  end
+```
 
 ---
 
-## Chapter 2: Hashing — The Digital Fingerprint of Data
+## Chapter 2: Transactions — Signed Ledger Records
+
+> 📄 Source: `src/transaction.ts`
+
+A blockchain is fundamentally a **ledger**. Each record is a **cryptographically signed transaction**.
+
+```ts
+export interface Transaction {
+  readonly fromAddress: string | null;  // Sender's public key (null = coinbase)
+  readonly toAddress: string;           // Recipient's public key
+  readonly amount: number;              // Amount
+  readonly timestamp: number;           // Timestamp
+  readonly signature: string | null;    // ECDSA signature (null for coinbase)
+}
+```
+
+### Creating and Signing a Transaction
+
+```ts
+const tx = createTransaction(
+  aliceWallet.publicKey,    // from: Alice's public key
+  bobWallet.publicKey,      // to: Bob's public key
+  30,                       // amount: 30 coins
+  aliceWallet,              // sign with Alice's wallet
+);
+```
+
+Process:
+1. Concatenate transaction contents: `fromAddress|toAddress|amount|timestamp`
+2. Sign the contents with the sender's **private key** using ECDSA
+3. Store the signature in the transaction's `signature` field
+
+### Key Security Points
+
+- If the signing wallet doesn't match `fromAddress`, `createTransaction()` throws immediately
+- The blockchain verifies the signature in `addTransaction()` using the public key — invalid signatures are rejected
+- **Without the private key, you cannot spend someone else's coins** — this is the core of whitepaper §2
+
+### Coinbase Transactions
+
+Transactions with `fromAddress = null` and `signature = null` are **coinbase transactions** — mining rewards constructed by the miner. No signature needed (no one's coins are being spent).
+
+---
+
+## Chapter 3: Hashing — The Digital Fingerprint of Data
 
 A hash function converts **arbitrary-length** data into a **fixed-length** string. This project uses **SHA-256**, outputting 64 hexadecimal characters.
 
@@ -116,7 +200,7 @@ calculateHash(): string {
 | Property | Meaning |
 |----------|---------|
 | **Deterministic** | Same input → always the same output |
-| **Avalanche effect** | Change one byte of input → completely different output |
+| **Avalanche effect** | Change one byte → completely different output |
 | **Irreversible** | Cannot reverse-engineer input from output |
 
 ### Try It Yourself
@@ -129,17 +213,11 @@ node -e "console.log(require('crypto').createHash('sha256').update('hellp').dige
 # Completely different output
 ```
 
-Just one letter changed, and the hash is completely different. That's the **avalanche effect**.
-
 ---
 
-## Chapter 3: Hash Chain — Detecting Tampering
+## Chapter 4: Hash Chain — Detecting Tampering
 
 > Corresponds to whitepaper §3: Timestamp Server
-
-This is the foundation of blockchain security.
-
-### How It Works
 
 Each record contains a `previousHash` field storing the hash of the previous record:
 
@@ -165,21 +243,15 @@ flowchart TB
   style after fill:#fee,stroke:#c00
 ```
 
-**A hash chain can only "detect" tampering, not "prevent" it.** If recomputing hashes has zero cost, an attacker could modify the data and recalculate all subsequent hashes — the chain would look intact again.
+**A hash chain can only "detect" tampering, not "prevent" it.** If recomputing hashes has zero cost, an attacker could modify data and recalculate all subsequent hashes.
 
-That's why we need Chapter 4: Proof of Work.
+That's why we need Chapter 5: Proof of Work.
 
 ---
 
-## Chapter 4: Proof of Work — Making Tampering Extremely Costly
+## Chapter 5: Proof of Work — Making Tampering Extremely Costly
 
 > Corresponds to whitepaper §4: Proof-of-Work
-
-### The Problem
-
-Hash chains can detect tampering, but recomputing hashes is too fast (microseconds). An attacker could modify data and instantly recalculate all hashes, making the chain look valid again.
-
-### The Solution
 
 PoW artificially increases the difficulty of computing a "qualifying" hash:
 
@@ -204,41 +276,20 @@ mineBlock(difficulty: number): void {
 | 6 | `000000` | ~16,777,216 |
 | 8 | `00000000` | ~4 billion |
 
-Bitcoin's difficulty requires roughly **trillions** of attempts, and the global mining network averages 10 minutes per block.
-
-### Why This Works
-
-After tampering with a record, the attacker must redo the PoW for **that record and every subsequent one**. If the chain has 100 records and you modify #50, that's 50 PoW operations. At 10 minutes each (Bitcoin's case), that's 500 minutes — and honest miners keep extending the chain during that time.
-
-### What Is a Nonce?
-
-`nonce` = "number used once". It's purely a counter, incremented by 1 each time just to change the hash input so the output (might) be different. It has no business meaning.
-
-```
-nonce=0   → hash="8f3a2b..."  ✗
-nonce=1   → hash="c4e91d..."  ✗
-...
-nonce=124 → hash="0061df..."  ✓ Starts with "00"!
-```
-
 ### PoW's Dual Role
 
 In this project, PoW only demonstrates the first role:
 
 1. **✅ Makes tampering prohibitively expensive** — we can see this
-2. **❌ Decentralized voting** — only meaningful with a multi-node network. In a P2P network, miners compete for block-creation rights via hashpower, and the longest chain represents the majority vote (whitepaper: one-CPU-one-vote)
+2. **❌ Decentralized voting** — only meaningful with a multi-node network (one-CPU-one-vote)
 
 ---
 
-## Chapter 5: Blocks — Why Batch Transactions Together
+## Chapter 6: Blocks — Why Batch Transactions Together
 
 > 📄 Source: `src/block.ts`
 
-So far, all mechanisms (hash chain, PoW) could work on individual transactions — each transaction with its own previousHash, nonce, and independent PoW. **Security would be exactly the same.**
-
-So why have "blocks" — batching multiple transactions together?
-
-### Answer: Efficiency
+Hash chain and PoW could work on individual transactions with no security loss. Blocks exist for **efficiency**.
 
 | Dimension | 1 tx/record | ~4000 tx/block |
 |-----------|-------------|---------------|
@@ -246,24 +297,7 @@ So why have "blocks" — batching multiple transactions together?
 | Network broadcast | One round per tx | One round for 4000 |
 | Header overhead | 80 bytes per tx | 4000 txs share 80 bytes |
 
-**Batching is an efficiency optimization, not a security mechanism.** Hash chain + PoW handle security; blocks make the system practical.
-
-### Origin of the Concept
-
-In whitepaper §3, Satoshi cited Haber & Stornetta's 1991 timestamp paper. That paper's timestamp server hashed **"a block of items"** — the concept of blocks was batch-oriented from the very beginning, not an afterthought.
-
 ### Block Structure
-
-```ts
-class Block {
-  readonly index: number;                        // Position
-  readonly timestamp: number;                    // Time
-  readonly transactions: readonly Transaction[]; // Batched transactions
-  readonly previousHash: string;                 // Link to previous block
-  hash: string;                                  // This block's hash
-  nonce: number;                                 // PoW counter
-}
-```
 
 ```mermaid
 block-beta
@@ -272,8 +306,8 @@ block-beta
   Meta["previousHash: 007a7d... ← links to previous block<br>timestamp / nonce"]
   block:Txs
     columns 1
-    Tx1["Tx 1: Alice → Bob, 30 coins"]
-    Tx2["Tx 2: Alice → Charlie, 20 coins"]
+    Tx1["Tx 1: Alice → Bob, 30 coins 🔏 sig:3045..."]
+    Tx2["Tx 2: Alice → Charlie, 20 coins 🔏 sig:3044..."]
     Tx3["Tx 3: coinbase → Bob, 100 coins"]
   end
   Hash["hash: 00e3f1... ← hash of all contents above"]
@@ -285,79 +319,58 @@ block-beta
 
 ---
 
-## Chapter 6: Full Workflow — From Transaction to On-Chain
+## Chapter 7: Full Workflow — From Transaction to On-Chain
 
 > 📄 Source: `src/blockchain.ts`
-
-### Genesis Block
-
-The first block in the chain, with no predecessor: `previousHash = "0"`.
-
-```ts
-#createGenesisBlock(): Block {
-  const genesisBlock = new Block(0, [], "0");
-  genesisBlock.mineBlock(this.difficulty);
-  return genesisBlock;
-}
-```
 
 ### Transaction Lifecycle
 
 ```mermaid
 flowchart LR
-  A["addTransaction()<br>User initiates tx"] --> B["Transaction pool<br>mempool"]
-  B --> C["New block<br>PoW complete"]
-  C --> D(("On-chain ✓"))
+  W["Wallet signs<br>createTransaction()"] --> V["Verify sig + balance<br>addTransaction()"]
+  V --> M["Transaction pool<br>mempool"]
+  M --> B["New block<br>PoW complete"]
+  B --> D(("On-chain ✓"))
 
   style D fill:#0a0,color:#fff
 ```
 
-1. `addTransaction()` — transaction enters the pending pool
-2. `minePendingTransactions()` — miner constructs a coinbase transaction (reward to themselves), bundles all pending transactions into a block, performs PoW
-3. Mining succeeds → new block appended to chain → pending pool cleared
+1. **Sign**: Sender signs the transaction with their private key
+2. **Verify**: Blockchain verifies ECDSA signature using sender's public key, checks balance
+3. **Pool**: Transaction enters the pending pool
+4. **Bundle**: Miner constructs coinbase tx + pending txs → new block → PoW
+5. **Chain**: New block appended, pending pool cleared
+
+### Signature Verification Code
+
+```ts
+addTransaction(tx: Transaction): void {
+  // Non-coinbase transactions must have valid signatures
+  if (tx.fromAddress !== null) {
+    if (!tx.signature) {
+      throw new Error("Transaction must be signed!");
+    }
+    const payload = getTransactionPayload(tx);
+    const isValidSig = Wallet.verify(payload, tx.signature, tx.fromAddress);
+    if (!isValidSig) {
+      throw new Error("Invalid transaction signature!");
+    }
+  }
+  // ... balance check ...
+}
+```
 
 ### Balance Calculation
 
-There's no "account balance" field in a blockchain — balances are **computed** by iterating through all transactions:
-
-```ts
-getBalanceOfAddress(address: string): number {
-  let balance = 0;
-  for (const block of this.chain) {
-    for (const tx of block.transactions) {
-      if (tx.fromAddress === address) balance -= tx.amount;
-      if (tx.toAddress === address)   balance += tx.amount;
-    }
-  }
-  return balance;
-}
-```
-
-Alice's balance = total received − total sent.
+Balances are **computed** by iterating all transactions — no "account balance" field exists on chain.
 
 ### Chain Validation
 
-```ts
-isChainValid(): boolean {
-  for (let i = 1; i < this.chain.length; i++) {
-    const current = this.chain[i]!;
-    const previous = this.chain[i - 1]!;
-
-    // Check 1: Has the data been modified?
-    if (current.hash !== current.calculateHash()) return false;
-
-    // Check 2: Is the chain link intact?
-    if (current.previousHash !== previous.hash) return false;
-  }
-  return true;
-}
-```
-
-⚠️ On a single node, validation can only detect "has local data been modified?". In a real network, each node validates independently, then the **longest chain rule** selects the chain with the most cumulative PoW.
+Checks two things: (1) block hash correctness (2) previousHash matches the previous block.
 
 ---
 
-## Chapter 7: Running the Demo
+## Chapter 8: Running the Demo
 
 ```bash
 npm install
@@ -368,30 +381,34 @@ npm start
 
 | Step | Action | What You See |
 |------|--------|-------------|
-| 1 | Create blockchain | Genesis block PoW process |
-| 2 | Alice mines for initial funds | Coinbase transaction, miner constructs own reward |
-| 3 | Alice transfers to Bob and Charlie | Transactions enter mempool |
-| 4 | Bob mines and bundles transactions | Multiple transactions batched into one block |
-| 5 | Query balances | Balances computed by iterating transactions |
-| 6 | Validate chain | Hash chain integrity check |
-| 7 | Simulate tampering | **Modify data → hash mismatch → validation fails** |
+| 1 | Create wallets | ECDSA secp256k1 key pairs |
+| 2 | Create blockchain | Genesis block PoW process |
+| 3 | Alice mines for initial funds | Coinbase transaction |
+| 4 | Alice signs and sends transactions | 🔏 Signature attached to each tx |
+| 5 | Bob mines and bundles transactions | Multiple signed txs batched into one block |
+| 6 | Query balances | Balances computed by iterating transactions |
+| 7 | Validate chain | Hash chain integrity check |
+| 8 | Display full chain | Every tx shows its signature |
+| 9 | **Forgery attempt** | **Bob's wallet tries to spend Alice's coins → rejected** |
+| 10 | Simulate tampering | Modify data → hash mismatch → validation fails |
 
 ### Understanding the Output
 
 ```
-⛏️  Mining... (difficulty: 2, target prefix: "00")
-✅ Block mined! 0.18ms, nonce=124
-   Hash: 0061df4ed289418ce0977a...
+👛 Alice:   30563010...cdd5     ← public key = address
+👛 Bob:     30563010...61ff
+
+📝 Tx added to pending pool: 30563010... → 30563010..., 30 coins
+     30563010... → 30563010...: 30 coins 🔏 sig:30450221...   ← signed!
 ```
 
-- Hash must start with `00` → took 124 attempts to find one
-
+Signature forgery rejected:
 ```
-💰 Alice's balance: 50 coins   (100 mining - 30 to Bob - 20 to Charlie)
-💰 Bob's balance: 115 coins    (30 received + 100 mining - 15 to Charlie)
-💰 Charlie's balance: 135 coins (20 + 15 received + 100 mining)
+🏴‍☠️ Attacker tries to spend Alice's coins using Bob's wallet...
+✅ Rejected: Cannot sign transaction for a different wallet!
 ```
 
+Tampering detected:
 ```
 ❌ Block #1 hash mismatch! Data may have been tampered with.
    Chain valid: ❌ Invalid — tampering detected!
@@ -399,35 +416,21 @@ npm start
 
 ---
 
-## Chapter 8: What This Project Does NOT Implement
-
-This is the most important chapter. Without understanding the boundaries, you'll form incorrect mental models.
+## Chapter 9: What This Project Does NOT Implement
 
 ### ❌ Decentralization
 
-This project is **single-node**. All operations happen within one process. There's no second node to verify, no network broadcast, no forks.
+This project is **single-node**. No second node to verify, no network broadcast, no forks.
 
 Decentralization requires:
 - Multiple nodes each maintaining independent chains
 - New blocks broadcast over a P2P network
 - Each node independently verifying before accepting
-- **Longest chain rule** for fork resolution (chain with most cumulative PoW wins)
+- **Longest chain rule** for fork resolution
 
-### ❌ Double-Spend Protection
+### ❌ Double-Spend Protection (Network Level)
 
-Alice has 50 coins and tries to send 50 to both Bob and Charlie simultaneously. In our single-node setup, a balance check blocks this — but that's fundamentally centralized validation (one node decides).
-
-Real double-spend protection requires: broadcast transaction to network → miner selects one to include → PoW competition → longest chain determines which is valid. This depends on the P2P network and longest chain rule.
-
-### ❌ Digital Signatures
-
-Our transactions are `addTransaction("Alice", "Bob", 30)` — anyone can write this. There's no mechanism proving the transaction was actually initiated by Alice.
-
-In real Bitcoin:
-- Each user has a key pair (private key + public key)
-- Transfers are signed with the private key
-- The network verifies signatures with the public key
-- Without the private key, you can't spend someone else's coins
+Single-node balance checks are fundamentally centralized. Real double-spend protection depends on P2P network + longest chain rule.
 
 ### ❌ Longest Chain Rule
 
@@ -439,14 +442,15 @@ flowchart LR
   N --> B["Block B (mined by Y)"]
 ```
 
-Subsequent miners continue building on one branch. Whichever branch grows longer first wins; the other is discarded. This is Bitcoin's core conflict resolution mechanism, not demonstrated in this project.
+Whichever branch grows longer first wins; the other is discarded. Not demonstrated here.
 
 ### What This Project DOES Correctly Show
 
 | Mechanism | What It Demonstrates |
 |-----------|---------------------|
+| Digital signatures (ECDSA) | Only private key holders can authorize spending; **forgery is rejected** |
 | Hash chain (previousHash) | Tampering can be **detected** |
-| PoW (nonce search) | Tampering has an extremely high **computational cost** |
+| PoW (nonce search) | Tampering has extremely high **computational cost** |
 | Coinbase transaction | Source of mining rewards (no central issuer) |
 | Balance iteration | No accounts on-chain; balances are computed |
 
@@ -458,32 +462,20 @@ Subsequent miners continue building on one branch. Whichever branch grows longer
 |---------|-------------|--------|
 | Nodes | 1 (single machine) | Thousands of P2P nodes |
 | Consensus | None (single node needs none) | PoW + longest chain rule |
-| Tx verification | Balance check (centralized) | Digital signatures (decentralized) |
+| Tx signing | ECDSA secp256k1 ✅ | ECDSA secp256k1 |
+| Tx verification | Signature verification + balance check | Signature verification + UTXO check |
 | Double-spend | Single-node balance check | Network broadcast + longest chain |
 | Balance model | Iterate and sum | UTXO (Unspent Transaction Output) |
 | Block size | Unlimited | ~1-4 MB |
 | Block time | Instant | ~10 minutes |
 | Coinbase | Miner-created, unverified | Miner-created, network-verified amount |
 | Data structure | Array | Merkle Tree |
-| Smart contracts | None | Ethereum supports (EVM/Solidity) |
 
 ---
 
 ## Next Steps
 
-### 🔐 1. Add Digital Signatures (Complete Layer 1)
-
-Use ECDSA to sign transactions so no one can forge someone else's transaction:
-
-```ts
-import { generateKeyPairSync, createSign, createVerify } from "node:crypto";
-
-const { publicKey, privateKey } = generateKeyPairSync("ec", {
-  namedCurve: "secp256k1",
-});
-```
-
-### 🌐 2. Add P2P Networking (Complete Layer 4)
+### 🌐 1. Add P2P Networking (Complete Layer 4)
 
 Use WebSocket to simulate multiple nodes with broadcast, independent verification, and longest chain rule:
 
@@ -496,11 +488,11 @@ flowchart LR
 
 This is the key to demonstrating decentralization and double-spend protection.
 
-### 🌳 3. Implement Merkle Tree
+### 🌳 2. Implement Merkle Tree
 
 Organize transactions into a tree structure so you only need the root hash to verify any transaction's inclusion in a block.
 
-### ⚡ 4. Implement PoS (Proof of Stake)
+### ⚡ 3. Implement PoS (Proof of Stake)
 
 Ethereum has already switched from PoW to PoS, replacing hashpower competition with staking.
 
@@ -512,13 +504,13 @@ The Bitcoin whitepaper's system has 4 layers, each solving a specific problem:
 
 | Layer | Problem It Solves | This Project |
 |-------|-------------------|-------------|
-| Digital signatures | Who is authorized to spend this money? | ❌ |
+| Digital signatures | Who is authorized to spend this money? | ✅ |
 | Hash chain | Has the data been modified? | ✅ |
 | PoW | How costly is it to modify data? | ✅ |
 | P2P + longest chain | How does the network agree on history? | ❌ |
 
-This project demonstrates the middle two layers. Understanding them is the foundation for learning about decentralized consensus and digital signatures.
+This project demonstrates the first three layers. Only the P2P network layer — decentralized consensus — remains.
 
-But remember: **without a P2P network and digital signatures, what you see is just a tamper-resistant single-machine database — not a real blockchain yet.**
+But remember: **without a P2P network, what you see is a single-machine database with signature verification and tamper resistance — not a real blockchain yet.**
 
 Happy Hacking! 🚀
