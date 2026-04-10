@@ -40,6 +40,11 @@ Requires **Node.js ≥ 22** and **npm**.
 - 🇬🇧 **[English Tutorial](TUTORIAL.en.md)** — Full walkthrough with diagrams
 - 🇨🇳 **[中文教程](TUTORIAL.zh.md)** — 完整教程，含图表
 
+## Deep Dive
+
+- 🇬🇧 **[Deconstructing Crypto Economics](docs/blockchain-deep-dive-chat.en.md)** — A Socratic dialogue from basics to token economics
+- 🇨🇳 **[解构加密经济学](docs/blockchain-deep-dive-chat.md)** — 从基础到代币经济学的苏格拉底式追问
+
 ## Project Structure
 
 ```
